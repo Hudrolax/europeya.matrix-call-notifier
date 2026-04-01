@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import time
 from typing import Any
 
 import httpx
@@ -32,7 +33,8 @@ class SynapseAdminClient:
         self._request("POST", "/_synapse/admin/v1/send_server_notice", json=payload)
 
     def healthcheck(self) -> None:
-        self._request("GET", "/_matrix/client/v3/account/whoami")
+        response = self._client.get("/_matrix/client/versions")
+        response.raise_for_status()
 
     def close(self) -> None:
         self._client.close()
@@ -58,26 +60,54 @@ class SynapseAdminClient:
         if not self._can_relogin():
             raise RuntimeError("No usable Synapse admin credentials configured.")
 
-        response = self._client.post(
-            "/_matrix/client/v3/login",
-            json={
-                "type": "m.login.password",
-                "identifier": {
-                    "type": "m.id.user",
-                    "user": self._admin_user,
+        for attempt in range(1, 4):
+            response = self._client.post(
+                "/_matrix/client/v3/login",
+                json={
+                    "type": "m.login.password",
+                    "identifier": {
+                        "type": "m.id.user",
+                        "user": self._admin_user,
+                    },
+                    "password": self._admin_password,
+                    "initial_device_display_name": "europeya.matrix-call-notifier",
                 },
-                "password": self._admin_password,
-                "initial_device_display_name": "europeya.matrix-call-notifier",
-            },
-        )
-        response.raise_for_status()
-        payload = response.json()
-        access_token = payload.get("access_token")
-        if not isinstance(access_token, str) or not access_token:
-            raise RuntimeError("Synapse login did not return an access_token.")
+            )
 
-        self._access_token = access_token
-        return access_token
+            if response.status_code == 429 and attempt < 3:
+                time.sleep(self._retry_delay_seconds(response, attempt))
+                continue
+
+            response.raise_for_status()
+            payload = response.json()
+            access_token = payload.get("access_token")
+            if not isinstance(access_token, str) or not access_token:
+                raise RuntimeError("Synapse login did not return an access_token.")
+
+            self._access_token = access_token
+            return access_token
+
+        raise RuntimeError("Synapse login exhausted retries without access_token.")
 
     def _can_relogin(self) -> bool:
         return bool(self._admin_user and self._admin_password)
+
+    @staticmethod
+    def _retry_delay_seconds(response: httpx.Response, attempt: int) -> float:
+        retry_after = response.headers.get("Retry-After")
+        if retry_after:
+            try:
+                return max(float(retry_after), 1.0)
+            except ValueError:
+                pass
+
+        try:
+            payload = response.json()
+        except ValueError:
+            payload = {}
+
+        retry_after_ms = payload.get("retry_after_ms")
+        if isinstance(retry_after_ms, int) and retry_after_ms > 0:
+            return max(retry_after_ms / 1000.0, 1.0)
+
+        return float(attempt)
