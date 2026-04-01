@@ -1,0 +1,36 @@
+services:
+  matrix-call-notifier:
+    build:
+      context: .
+      args:
+        DEV: ${DEV:-false}
+    restart: unless-stopped
+    environment:
+      DEV: ${DEV:-false}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      SYNAPSE_DB_DSN: ${SYNAPSE_DB_DSN}
+      SYNAPSE_BASE_URL: ${SYNAPSE_BASE_URL}
+      LOCAL_SERVER_NAME: ${LOCAL_SERVER_NAME}
+      SYNAPSE_ADMIN_USER: ${SYNAPSE_ADMIN_USER:-}
+      SYNAPSE_ADMIN_PASSWORD: ${SYNAPSE_ADMIN_PASSWORD:-}
+      SYNAPSE_ADMIN_ACCESS_TOKEN: ${SYNAPSE_ADMIN_ACCESS_TOKEN:-}
+      POLL_INTERVAL_SECONDS: ${POLL_INTERVAL_SECONDS:-3}
+      BATCH_SIZE: ${BATCH_SIZE:-100}
+      REQUEST_TIMEOUT_SECONDS: ${REQUEST_TIMEOUT_SECONDS:-10}
+      APP_STATE_DB_PATH: ${APP_STATE_DB_PATH:-/app/var/state.db}
+      NOTICE_MSGTYPE: ${NOTICE_MSGTYPE:-m.text}
+      NOTICE_BODY_TEMPLATE: ${NOTICE_BODY_TEMPLATE:-В Matrix поступает входящий звонок от {caller}. Откройте Element X, чтобы принять вызов.}
+      BOOTSTRAP_FROM_STREAM_ORDERING: ${BOOTSTRAP_FROM_STREAM_ORDERING:-}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - ./app:/app
+      - ./scripts:/scripts
+      - ./var:/app/var
+      - ./.env:/app/.env:ro
+    command: ["run.sh"]
+    healthcheck:
+      test: ["CMD", "python", "main.py", "healthcheck"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
